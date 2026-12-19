@@ -91,45 +91,34 @@ class CyncFanEntity(CoordinatorEntity[CyncCoordinator], FanEntity):
         preset_mode: str | None = None,
         **kwargs: Any,
     ) -> None:
-        pd = self._state.pycync_dev
-        cc = getattr(pd, "_command_client", None)
-        self.coordinator.note_command(self._switch_id, True)
-        local = self.coordinator.local_command_target(self._switch_id)
-        srv = self.coordinator.local_server
-        if local and srv:
-            srv.set_power(local[0], local[1], True)
-        elif cc:
-            await cc.set_power_state(pd, True)
-        self._state.power = True
+        speed: int | None = None
         if percentage is not None:
-            await self.async_set_percentage(percentage)
+            if percentage == 0:
+                await self.async_turn_off()
+                return
+            speed = round(percentage_to_ranged_value(SPEED_RANGE, percentage))
+
+        await self.coordinator.async_send_command(
+            self._switch_id,
+            True,
+            brightness=speed,
+            is_fan_speed=speed is not None,
+        )
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        pd = self._state.pycync_dev
-        cc = getattr(pd, "_command_client", None)
-        self.coordinator.note_command(self._switch_id, False)
-        local = self.coordinator.local_command_target(self._switch_id)
-        srv = self.coordinator.local_server
-        if local and srv:
-            srv.set_power(local[0], local[1], False)
-        elif cc:
-            await cc.set_power_state(pd, False)
-        self._state.power = False
+        await self.coordinator.async_send_command(self._switch_id, False)
         self.async_write_ha_state()
 
     async def async_set_percentage(self, percentage: int) -> None:
-        pd = self._state.pycync_dev
         if percentage == 0:
             await self.async_turn_off()
             return
         speed = round(percentage_to_ranged_value(SPEED_RANGE, percentage))
-        local = self.coordinator.local_command_target(self._switch_id)
-        srv = self.coordinator.local_server
-        if local and srv:
-            srv.set_brightness(local[0], local[1], speed)
-        elif hasattr(pd, "set_brightness"):
-            await pd.set_brightness(speed)
-        self._state.brightness = speed
-        self._state.power = True
+        await self.coordinator.async_send_command(
+            self._switch_id,
+            True,
+            brightness=speed,
+            is_fan_speed=True,
+        )
         self.async_write_ha_state()

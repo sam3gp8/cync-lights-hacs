@@ -208,14 +208,19 @@ class CyncLocalServer:
                     writer.write(_response_header(T_PROBE, len(resp_payload)) + resp_payload)
                     await writer.drain()
 
-                elif msg_type in (T_SYNC, T_PIPE_SYNC) and not is_response:
+                elif msg_type == T_SYNC and not is_response:
                     self._parse_sync(payload, device_id)
                     writer.write(SYNC_ACK)
                     await writer.drain()
 
+                elif msg_type == T_PIPE_SYNC and not is_response:
+                    # 0x83 carries 0x7e inner frames (0xdb DEVICE_STATUS or 0x52 status pages).
+                    self._parse_pipe(payload, device_id)
+                    writer.write(_response_header(T_PIPE_SYNC, 0))
+                    await writer.drain()
+
                 elif msg_type == T_PIPE:
-                    # PIPE can be a device status-page reply (response from the
-                    # device) or an async status push. Parse either.
+                    # PIPE can be a device status-page reply (0x52) or async status push (0xdb).
                     self._parse_pipe(payload, device_id)
 
                 elif msg_type == T_PING and not is_response:
@@ -252,7 +257,9 @@ class CyncLocalServer:
         body = body[3:]
         while len(body) > 3:
             try:
-                rec_len = struct.unpack(">H", body[1:3])[0]
+                rec_len = struct.unpack(">H", body[1:3])[0] & 0x0FFF
+                if rec_len == 0:
+                    break
                 rec = body[3 : 3 + rec_len]
                 body = body[3 + rec_len :]
                 if len(rec) < 7:
@@ -269,41 +276,55 @@ class CyncLocalServer:
                 break
 
     def _parse_pipe(self, payload: bytes, hub_id: Optional[int]) -> None:
-        """PIPE device-status-pages reply (result of query_state)."""
+        """PIPE / PIPE_SYNC parser for 0x52 status pages and 0xdb per-device pushes."""
         if len(payload) < 8:
             return
         try:
             start = payload.find(b"\x7e")
             if start < 0:
                 return
-            end = payload.find(b"\x7e", start + 1)
-            if end < 0:
+            end = payload.rfind(b"\x7e")
+            if end <= start:
                 return
             inner = payload[start + 1 : end].replace(b"\x7d\x5e", b"\x7e")
-            if len(inner) < 8:
+            if len(inner) < 9:
                 return
             cmd = inner[5]
-            if cmd != 0x52:  # QUERY_DEVICE_STATUS_PAGES
-                return
             data_len = struct.unpack("<H", inner[6:8])[0]
             data = inner[8 : 8 + data_len]
-            if len(data) < 6:
-                return
-            device_count = struct.unpack("<H", data[4:6])[0]
-            records = data[6:]
-            for _ in range(device_count):
-                if len(records) < 24:
-                    break
-                rec = records[:24]
-                records = records[24:]
-                mesh_id = struct.unpack("<H", rec[0:2])[0]
-                is_online = bool(rec[3])
-                is_on = bool(rec[8])
-                brightness = rec[12]
-                color_mode = rec[16]
-                r, g, b = rec[20], rec[21], rec[22]
+
+            if cmd == 0x52:  # QUERY_DEVICE_STATUS_PAGES
+                if len(data) < 6:
+                    return
+                device_count = struct.unpack("<H", data[4:6])[0]
+                records = data[6:]
+                if len(records) < device_count * 24:
+                    return
+                for _ in range(device_count):
+                    rec = records[:24]
+                    records = records[24:]
+                    mesh_id = struct.unpack("<H", rec[0:2])[0]
+                    is_online = bool(rec[3])
+                    is_on = bool(rec[8])
+                    brightness = rec[12]
+                    color_mode = rec[16]
+                    r, g, b = rec[20], rec[21], rec[22]
+                    if self._state_cb:
+                        self._state_cb(
+                            mesh_id, is_on, brightness, color_mode, r, g, b, hub_id, is_online
+                        )
+            elif cmd == 0xDB:  # DEVICE_STATUS
+                if len(data) < 17 or data[7:10] != b"\xdb\x11\x02":
+                    return
+                mesh_id = struct.unpack("<H", data[5:7])[0] or struct.unpack("<H", data[3:5])[0]
+                is_on = bool(data[11])
+                brightness = data[12]
+                color_mode = data[13]
+                r, g, b = data[14], data[15], data[16]
                 if self._state_cb:
-                    self._state_cb(mesh_id, is_on, brightness, color_mode, r, g, b, hub_id, is_online)
+                    self._state_cb(
+                        mesh_id, is_on, brightness, color_mode, r, g, b, hub_id, True
+                    )
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("PIPE parse error: %s", err)
 

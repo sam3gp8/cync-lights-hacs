@@ -50,6 +50,54 @@ def create_device(device_info: dict[str, Any], mesh_device_info: dict[str, Any],
                 authorize_code,
                 datapoints=device_datapoint_data,
                 command_client=command_client)
+        case DeviceType.SWITCH:
+            return CyncSwitch(
+                is_online,
+                wifi_connected,
+                device_id,
+                mesh_device_id,
+                home_id,
+                name,
+                device_type_id,
+                device_type,
+                mac,
+                product_id,
+                authorize_code,
+                datapoints=device_datapoint_data,
+                command_client=command_client,
+            )
+        case DeviceType.PLUG:
+            return CyncPlug(
+                is_online,
+                wifi_connected,
+                device_id,
+                mesh_device_id,
+                home_id,
+                name,
+                device_type_id,
+                device_type,
+                mac,
+                product_id,
+                authorize_code,
+                datapoints=device_datapoint_data,
+                command_client=command_client,
+            )
+        case DeviceType.FAN_SPEED_SWITCH:
+            return CyncFan(
+                is_online,
+                wifi_connected,
+                device_id,
+                mesh_device_id,
+                home_id,
+                name,
+                device_type_id,
+                device_type,
+                mac,
+                product_id,
+                authorize_code,
+                datapoints=device_datapoint_data,
+                command_client=command_client,
+            )
         case _:
             return CyncDevice(
                 is_online,
@@ -104,6 +152,9 @@ class CyncDevice(CyncControllable):
         self.device_type_id = device_type_id
         self._capabilities = DEVICE_CAPABILITIES.get(self.device_type_id, {})
         self._command_client = command_client
+        self._is_on: bool = False
+        self._brightness: int = 0
+        self.state_known: bool = False
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CyncDevice:
@@ -145,6 +196,53 @@ class CyncDevice(CyncControllable):
                     data.get("brightness", 0),
                     data.get("color_temp", 0),
                     data.get("rgb", (0, 0, 0)))
+            case DeviceType.SWITCH:
+                return CyncSwitch(
+                    is_online,
+                    wifi_connected,
+                    device_id,
+                    mesh_device_id,
+                    home_id,
+                    name,
+                    device_type_id,
+                    device_type,
+                    mac_address,
+                    product_id,
+                    authorize_code,
+                    data.get("is_on", False),
+                    data.get("brightness", 0),
+                )
+            case DeviceType.PLUG:
+                return CyncPlug(
+                    is_online,
+                    wifi_connected,
+                    device_id,
+                    mesh_device_id,
+                    home_id,
+                    name,
+                    device_type_id,
+                    device_type,
+                    mac_address,
+                    product_id,
+                    authorize_code,
+                    data.get("is_on", False),
+                )
+            case DeviceType.FAN_SPEED_SWITCH:
+                return CyncFan(
+                    is_online,
+                    wifi_connected,
+                    device_id,
+                    mesh_device_id,
+                    home_id,
+                    name,
+                    device_type_id,
+                    device_type,
+                    mac_address,
+                    product_id,
+                    authorize_code,
+                    data.get("is_on", False),
+                    data.get("brightness", 0),
+                )
             case _:
                 return CyncDevice(
                     is_online,
@@ -166,6 +264,21 @@ class CyncDevice(CyncControllable):
     def set_datapoints(self, datapoints: dict[str, Any]):
         """Currently not used. Will be once datapoint-driven devices are implemented."""
         self.datapoints = datapoints
+
+    def update_state(self, is_on: bool, brightness: int = None, is_online: bool = None):
+        """Update cached power/brightness/online state from a live cloud packet."""
+        self._is_on = is_on
+        if brightness is not None:
+            self._brightness = brightness
+        if is_online is not None:
+            self.is_online = is_online
+        self.state_known = True
+
+    @property
+    def is_on(self) -> bool:
+        if not self.supports_capability(CyncCapability.ON_OFF):
+            raise UnsupportedCapabilityError()
+        return self._is_on
 
     @property
     def capabilities(self) -> frozenset[CyncCapability]:
@@ -282,6 +395,7 @@ class CyncLight(CyncDevice):
             self._rgb = rgb
         if is_online is not None:
             self.is_online = is_online
+        self.state_known = True
 
     async def turn_on(self):
         if not self.supports_capability(CyncCapability.ON_OFF):
@@ -312,3 +426,163 @@ class CyncLight(CyncDevice):
             raise UnsupportedCapabilityError()
 
         await self._command_client.set_rgb(self, rgb)
+
+
+class CyncSwitch(CyncDevice):
+    """Class for representing Cync wall switches and dimmers."""
+
+    def __init__(self,
+                 is_online: bool,
+                 wifi_connected: bool,
+                 device_id: int,
+                 mesh_device_id: int,
+                 home_id: int,
+                 name: str,
+                 device_type_id: int,
+                 device_type: DeviceType,
+                 mac_address: str,
+                 product_id: str,
+                 authorize_code: str,
+                 is_on: bool = False,
+                 brightness: int = 0,
+                 datapoints: dict[str, Any] = None,
+                 command_client: CommandClient = None):
+        super().__init__(is_online,
+                         wifi_connected,
+                         device_id,
+                         mesh_device_id,
+                         home_id,
+                         name,
+                         device_type_id,
+                         device_type,
+                         mac_address,
+                         product_id,
+                         authorize_code,
+                         datapoints,
+                         command_client)
+        self._is_on = is_on
+        self._brightness = brightness
+
+    @property
+    def brightness(self) -> int:
+        if not self.supports_capability(CyncCapability.DIMMING):
+            raise UnsupportedCapabilityError()
+        return self._brightness
+
+    async def turn_on(self):
+        if not self.supports_capability(CyncCapability.ON_OFF):
+            raise UnsupportedCapabilityError()
+        await self._command_client.set_power_state(self, True)
+
+    async def turn_off(self):
+        if not self.supports_capability(CyncCapability.ON_OFF):
+            raise UnsupportedCapabilityError()
+        await self._command_client.set_power_state(self, False)
+
+    async def set_brightness(self, brightness: int):
+        if not self.supports_capability(CyncCapability.DIMMING):
+            raise UnsupportedCapabilityError()
+        await self._command_client.set_brightness(self, brightness)
+
+
+class CyncPlug(CyncDevice):
+    """Class for representing Cync smart plugs."""
+
+    def __init__(self,
+                 is_online: bool,
+                 wifi_connected: bool,
+                 device_id: int,
+                 mesh_device_id: int,
+                 home_id: int,
+                 name: str,
+                 device_type_id: int,
+                 device_type: DeviceType,
+                 mac_address: str,
+                 product_id: str,
+                 authorize_code: str,
+                 is_on: bool = False,
+                 datapoints: dict[str, Any] = None,
+                 command_client: CommandClient = None):
+        super().__init__(is_online,
+                         wifi_connected,
+                         device_id,
+                         mesh_device_id,
+                         home_id,
+                         name,
+                         device_type_id,
+                         device_type,
+                         mac_address,
+                         product_id,
+                         authorize_code,
+                         datapoints,
+                         command_client)
+        self._is_on = is_on
+
+    def update_state(self, is_on: bool, is_online: bool = None):
+        self._is_on = is_on
+        if is_online is not None:
+            self.is_online = is_online
+        self.state_known = True
+
+    async def turn_on(self):
+        if not self.supports_capability(CyncCapability.ON_OFF):
+            raise UnsupportedCapabilityError()
+        await self._command_client.set_power_state(self, True)
+
+    async def turn_off(self):
+        if not self.supports_capability(CyncCapability.ON_OFF):
+            raise UnsupportedCapabilityError()
+        await self._command_client.set_power_state(self, False)
+
+
+class CyncFan(CyncDevice):
+    """Class for representing Cync fan speed switches."""
+
+    def __init__(self,
+                 is_online: bool,
+                 wifi_connected: bool,
+                 device_id: int,
+                 mesh_device_id: int,
+                 home_id: int,
+                 name: str,
+                 device_type_id: int,
+                 device_type: DeviceType,
+                 mac_address: str,
+                 product_id: str,
+                 authorize_code: str,
+                 is_on: bool = False,
+                 brightness: int = 0,
+                 datapoints: dict[str, Any] = None,
+                 command_client: CommandClient = None):
+        super().__init__(is_online,
+                         wifi_connected,
+                         device_id,
+                         mesh_device_id,
+                         home_id,
+                         name,
+                         device_type_id,
+                         device_type,
+                         mac_address,
+                         product_id,
+                         authorize_code,
+                         datapoints,
+                         command_client)
+        self._is_on = is_on
+        self._brightness = brightness
+
+    @property
+    def brightness(self) -> int:
+        return self._brightness
+
+    async def turn_on(self):
+        if not self.supports_capability(CyncCapability.ON_OFF):
+            raise UnsupportedCapabilityError()
+        await self._command_client.set_power_state(self, True)
+
+    async def turn_off(self):
+        if not self.supports_capability(CyncCapability.ON_OFF):
+            raise UnsupportedCapabilityError()
+        await self._command_client.set_power_state(self, False)
+
+    async def set_brightness(self, brightness: int):
+        await self._command_client.set_brightness(self, brightness)

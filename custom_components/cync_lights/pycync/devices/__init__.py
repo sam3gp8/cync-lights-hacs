@@ -1,2 +1,10 @@
-from .devices import CyncControllable, CyncDevice, CyncLight, create_device
+from .devices import (
+    CyncControllable,
+    CyncDevice,
+    CyncFan,
+    CyncLight,
+    CyncPlug,
+    CyncSwitch,
+    create_device,
+)
 from .groups import CyncHome, CyncGroup, CyncRoom

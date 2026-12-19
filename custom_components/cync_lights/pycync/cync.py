@@ -65,6 +65,14 @@ class Cync:
         task = asyncio.create_task(self._command_client.update_mesh_devices())
         task.add_done_callback(self._log_state_query_result)
 
+    async def request_device_state(self, controllable) -> None:
+        """Request fresh state from the hub(s) for a specific device."""
+        await self._command_client.request_device_state(controllable)
+
+    def seconds_since_last_data(self) -> float:
+        """Seconds since any byte arrived from the Cync cloud TCP connection."""
+        return self._command_client.seconds_since_last_data()
+
     def _log_state_query_result(self, task: "asyncio.Task") -> None:
         """Surface failures from the fire-and-forget mesh-state query.
 
@@ -91,16 +99,16 @@ class Cync:
             "probe_completed": cc.probe_completed,
             "hub_available": cc.hub_available,
             "last_state_query_error": self._last_state_query_error,
-            # Message counters. If a query is being sent (probe_completed and
-            # hub_available true, no error) yet status_responses stays 0 and
-            # parse_error_count stays 0, the cloud is accepting the connection
-            # but never answering the state query - a stale account session,
-            # which only re-authenticating (Reconfigure, or the Cync app) can
-            # resolve. A non-zero parse_error_count with last_parse_error means
-            # replies ARE arriving but can't be decoded - a protocol bug to fix.
             "probe_responses": cc.probe_responses,
             "status_responses": cc.status_responses,
             "sync_pushes": cc.sync_pushes,
+            "device_status_pushes": cc.device_status_pushes,
+            "command_acks": cc.command_acks,
+            "command_nacks": cc.command_nacks,
+            "pong_count": cc.pong_count,
+            "last_server_data_s_ago": round(cc.seconds_since_last_data(), 1),
+            "status_responsive_hubs": cc.status_responsive_hubs,
+            "unhandled_packet_count": cc.unhandled_packet_count,
             "parse_error_count": cc.parse_error_count,
             "last_parse_error": cc.last_parse_error,
         }
