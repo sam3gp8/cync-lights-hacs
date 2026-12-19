@@ -73,27 +73,9 @@ class CyncSwitchEntity(CoordinatorEntity[CyncCoordinator], SwitchEntity):
         )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        pd = self._state.pycync_dev
-        cc = getattr(pd, "_command_client", None)
-        self.coordinator.note_command(self._switch_id, True)
-        local = self.coordinator.local_command_target(self._switch_id)
-        srv = self.coordinator.local_server
-        if local and srv:
-            srv.set_power(local[0], local[1], True)
-        elif cc:
-            await cc.set_power_state(pd, True)
-        self._state.power = True
+        await self.coordinator.async_send_command(self._switch_id, True)
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        pd = self._state.pycync_dev
-        cc = getattr(pd, "_command_client", None)
-        self.coordinator.note_command(self._switch_id, False)
-        local = self.coordinator.local_command_target(self._switch_id)
-        srv = self.coordinator.local_server
-        if local and srv:
-            srv.set_power(local[0], local[1], False)
-        elif cc:
-            await cc.set_power_state(pd, False)
-        self._state.power = False
+        await self.coordinator.async_send_command(self._switch_id, False)
         self.async_write_ha_state()

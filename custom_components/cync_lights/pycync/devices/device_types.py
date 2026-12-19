@@ -37,8 +37,38 @@ class DeviceType(Enum):
     @classmethod
     def is_light(cls, device_type_code: int) -> bool:
         resolved_type = DEVICE_TYPES.get(device_type_code, DeviceType.UNKNOWN)
-        return resolved_type in {cls.LIGHT, cls.INDOOR_LIGHT_STRIP, cls.OUTDOOR_LIGHT_STRIP, cls.NEON_LIGHT_STRIP,
-                                 cls.CAFE_STRING_LIGHTS, cls.DOWNLIGHT, cls.UNDERCABINET_FIXTURES, cls.LIGHT_TILE}
+        return resolved_type in {
+            cls.LIGHT,
+            cls.INDOOR_LIGHT_STRIP,
+            cls.OUTDOOR_LIGHT_STRIP,
+            cls.NEON_LIGHT_STRIP,
+            cls.OUTDOOR_NEON_LIGHT_STRIP,
+            cls.CAFE_STRING_LIGHTS,
+            cls.DOWNLIGHT,
+            cls.UNDERCABINET_FIXTURES,
+            cls.LIGHT_TILE,
+        }
+
+    @classmethod
+    def is_switch(cls, device_type_code: int) -> bool:
+        return DEVICE_TYPES.get(device_type_code, DeviceType.UNKNOWN) == cls.SWITCH
+
+    @classmethod
+    def is_plug(cls, device_type_code: int) -> bool:
+        return DEVICE_TYPES.get(device_type_code, DeviceType.UNKNOWN) == cls.PLUG
+
+    @classmethod
+    def is_fan(cls, device_type_code: int) -> bool:
+        return DEVICE_TYPES.get(device_type_code, DeviceType.UNKNOWN) == cls.FAN_SPEED_SWITCH
+
+    @classmethod
+    def has_power_state(cls, device_type_code: int) -> bool:
+        return (
+            cls.is_light(device_type_code)
+            or cls.is_switch(device_type_code)
+            or cls.is_plug(device_type_code)
+            or cls.is_fan(device_type_code)
+        )
 
 
 DEVICE_TYPES = {

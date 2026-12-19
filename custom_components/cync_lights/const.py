@@ -42,11 +42,22 @@ PLATFORMS = [Platform.LIGHT, Platform.SWITCH, Platform.FAN]
 
 DEFAULT_SCAN_INTERVAL = 60  # seconds between forced state refreshes
 
-# If no state has been pushed from the cloud in this long — despite us actively
-# requesting it every DEFAULT_SCAN_INTERVAL — treat the connection as dead and
-# rebuild it. pycync reconnects its own socket, but nothing re-syncs device
-# state afterwards, which is how devices get stuck "unavailable" indefinitely.
+# If status polling previously worked on this connection but no state has been
+# received for this long — despite active polls every DEFAULT_SCAN_INTERVAL —
+# treat the cloud session as wedged and rebuild it.
 STALE_PUSH_SECONDS = 300
+
+# If the Cync TCP server sends zero bytes (not even PING responses, which are
+# sent every 20s) for this long, the socket is dead and must be rebuilt.
+SERVER_SILENCE_SECONDS = 120
+
+# Command state verification & retry tuning.
+COMMAND_MAX_ATTEMPTS = 5              # Total attempts (1 initial + 4 retries)
+COMMAND_INLINE_ATTEMPTS = 3           # Attempts awaited inline before background retries
+COMMAND_CONFIRM_TIMEOUT = 2.0         # Seconds to wait for hardware confirmation per attempt
+COMMAND_QUERY_DELAY = 0.85            # Seconds before sending an active state query if silent
+COMMAND_ECHO_GRACE_SECONDS = 0.5      # Brief window after send to ignore pre-command echoes
+COMMAND_MISMATCH_RETRY_DELAY = 0.25   # Pause before retrying after confirmed state mismatch
 
 # Refresh the access token when it's within this many seconds of expiring.
 TOKEN_REFRESH_MARGIN = 86400  # 24 hours

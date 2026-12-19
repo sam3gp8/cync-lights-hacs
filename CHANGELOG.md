@@ -2,6 +2,30 @@
 
 All notable changes to this integration are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning follows [Semantic Versioning](https://semver.org/) (MAJOR.MINOR.PATCH — patch for fixes, minor for new features, major for breaking changes).
 
+## [1.8.0] - 2026-12-19
+
+Fixes lights staying on after a turn-off command and physical wall-switch/plug flips going unregistered in Home Assistant, and adds active hardware state verification with automatic command retries.
+
+### Added
+- **Hardware state verification and automatic command retries.** `light`, `switch`, and `fan` commands now go through `CyncCoordinator.async_send_command()`, which waits for a real hardware confirmation (`PIPE_SYNC` `0xdb`, `SYNC` `0x43`, or `0x52` status page) instead of optimistically marking the light off right after writing bytes to the socket:
+  - Confirms in under a second on the happy path when the device pushes state back.
+  - If no confirmation arrives within `0.85s`, actively queries the device/hub for its current state.
+  - If the device reports a mismatching state (e.g. still ON after `turn_off`), rejects the command (`0x7b`/`0x78` non-zero status), or stays silent, automatically retries with escalating multi-hub coverage (3 inline attempts, plus up to 2 tracked background retries).
+  - Newer commands for the same device cleanly supersede in-flight retries, and if all retries fail the entity state reflects actual confirmed hardware state instead of falsely showing off.
+  - Works across both cloud and local-control paths (with automatic cloud fallback on retry if local control does not confirm).
+- **Target-first and escalating multi-hub command routing.** Wi-Fi devices (e.g. type 52 wall switches and type 68 plugs) now receive attempt 1 directly over their own Wi-Fi connection rather than always relaying through the first hub in the home list; retries escalate to additional Wi-Fi hubs in the home to bridge Bluetooth mesh gaps.
+- **Expanded diagnostics** (`mesh_query.device_status_pushes`, `command_acks`, `command_nacks`, `pong_count`, `last_server_data_s_ago`, `status_responsive_hubs`, `connection.command_stats`, and per-device `mesh_id`, `wifi_connected`, `confirmed_power`, `last_confirmed_s_ago`).
+- **Automated test suite** (`tests/test_cync_reliability.py`) covering real captured packets, TCP fragmentation, multi-hub routing, physical flips, and command verification/retries.
+
+### Fixed
+- **Physical switch and plug flips completely unregistered.** Three compounding bugs prevented wall switches (such as Gen1 type 52 toggle switches) and plugs (type 68) from ever reflecting real state:
+  - `pycync/devices/devices.py`: wall switches, plugs, and fan switches fell through to generic `CyncDevice` with no `is_on`/`update_state()` support; added `CyncSwitch`, `CyncPlug`, and `CyncFan`.
+  - `pycync/tcp/packet_parser.py`: `SYNC` (`0x43`) and `QUERY_DEVICE_STATUS_PAGES` (`0x52`) skipped all devices where `DeviceType.is_light()` was false, and `PIPE_SYNC` (`0x83`) + `DEVICE_STATUS` (`0xdb`) packets (how Cync pushes per-device state changes and paginated status replies in practice) were dropped as `NotImplementedError`. Multi-entry `SYNC` packets also truncated after the first entry.
+  - `coordinator.py`: `_handle_state_update()` and `_load_devices()` hardcoded `new_on = False` for every non-`CyncLight` device, discarding switch and plug power updates and preventing `last_change` from ever updating.
+- **5-minute reconnect storm (`reconnect_count` climbing continuously) and state wipe on reconnect.** The coordinator previously tore down and rebuilt healthy idle connections every 300s whenever no state push arrived, wiping known power state back to `False` and interrupting commands in flight. Liveness now tracks actual TCP server traffic (PING/PONG heartbeats + OS `SO_KEEPALIVE`), only reconnecting when the socket goes silent (>120s), initial probes fail, or previously-working status polling stalls; reconnects also preserve known power state until live packets arrive.
+- **Status polling (`0x52`) stuck at 0 responses on Gen1 switch homes.** Polling previously only queried the first device in the home list and falsely marked devices missing from partial pages offline. It now handles `0x52` responses delivered via both `PIPE` (`0x73`) and `PIPE_SYNC` (`0x83`), prioritizes non-Gen1-switch hubs (e.g. plugs/bulbs) and rotates across hubs to discover status-responsive hubs, ignores non-page `0x52` payloads, and preserves online status for unlisted devices.
+- **TCP stream fragmentation and local-server `0x83`/`0xdb` parsing.** `CyncTcpProtocol.data_received()` now buffers partial TCP reads across chunks instead of dropping fragmented packets, and `local_server.py` routes `PIPE_SYNC` (`0x83`) frames through its inner-frame parser supporting both `0x52` and `0xdb`.
+
 ## [1.7.0] - 2026-11-05
 
 Local control now works on real hardware, thanks to [@ForkAndSpooner](https://github.com/ForkAndSpooner) (#8), who tested against ~50 devices. Also documents local control in the README, including that the Home Assistant host must use a direct upstream resolver rather than the integration's own DNS server.

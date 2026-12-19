@@ -18,7 +18,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MIN_MIREDS, MAX_MIREDS
 from .coordinator import CyncCoordinator, CyncDeviceState
-from .pycync.devices.devices import CyncLight
 
 
 async def async_setup_entry(
@@ -120,70 +119,32 @@ class CyncLightEntity(CoordinatorEntity[CyncCoordinator], LightEntity):
         return round(1_000_000 / MIN_MIREDS)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        pd = self._state.pycync_dev
-        self.coordinator.note_command(self._switch_id, True)
+        brightness: int | None = None
+        if ATTR_BRIGHTNESS in kwargs and self._state.supports_brightness:
+            brightness = max(1, min(100, round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)))
 
-        is_light = isinstance(pd, CyncLight)
-        command_client = getattr(pd, "_command_client", None)
-        local = self.coordinator.local_command_target(self._switch_id)
-        srv = self.coordinator.local_server
-
-        if ATTR_BRIGHTNESS in kwargs and self._state.supports_brightness and is_light:
-            pct = max(1, min(100, round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)))
-            # A brightness command on its own leaves an off Cync bulb off (dimmer
-            # switches wake up, bulbs don't), so switch it on first, as the app does.
-            if not self._state.power:
-                if local and srv:
-                    srv.set_power(local[0], local[1], True)
-                else:
-                    await pd.turn_on()
-            if local and srv:
-                srv.set_brightness(local[0], local[1], pct)
-            else:
-                await pd.set_brightness(pct)
-        elif local and srv:
-            srv.set_power(local[0], local[1], True)
-        elif is_light:
-            await pd.turn_on()
-        elif command_client:
-            # Plain ON/OFF devices (e.g. type 52 WiFi switches) come back from
-            # pycync as a base CyncDevice, which has no turn_on()/turn_off().
-            # Every device carries a reference to the command client though,
-            # and set_power_state() accepts any CyncControllable.
-            await command_client.set_power_state(pd, True)
-
-        if ATTR_COLOR_TEMP_KELVIN in kwargs and self._state.supports_color_temp and is_light:
+        color_temp_pct: int | None = None
+        if ATTR_COLOR_TEMP_KELVIN in kwargs and self._state.supports_color_temp:
             mireds = round(1_000_000 / kwargs[ATTR_COLOR_TEMP_KELVIN])
-            pct = max(1, min(100, round((MAX_MIREDS - mireds) / (MAX_MIREDS - MIN_MIREDS) * 100)))
-            if local and srv:
-                srv.set_color_temp(local[0], local[1], pct)
-            else:
-                await pd.set_color_temp(pct)
+            color_temp_pct = max(
+                1,
+                min(100, round((MAX_MIREDS - mireds) / (MAX_MIREDS - MIN_MIREDS) * 100)),
+            )
 
-        if ATTR_RGB_COLOR in kwargs and self._state.supports_rgb and is_light:
-            rgb = tuple(kwargs[ATTR_RGB_COLOR])
-            if local and srv:
-                srv.set_rgb(local[0], local[1], rgb[0], rgb[1], rgb[2])
-            else:
-                await pd.set_rgb(rgb)
+        rgb: tuple[int, int, int] | None = None
+        if ATTR_RGB_COLOR in kwargs and self._state.supports_rgb:
+            raw_rgb = kwargs[ATTR_RGB_COLOR]
+            rgb = (int(raw_rgb[0]), int(raw_rgb[1]), int(raw_rgb[2]))
 
-        self._state.power = True
+        await self.coordinator.async_send_command(
+            self._switch_id,
+            True,
+            brightness=brightness,
+            color_temp_pct=color_temp_pct,
+            rgb=rgb,
+        )
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        pd = self._state.pycync_dev
-        self.coordinator.note_command(self._switch_id, False)
-
-        local = self.coordinator.local_command_target(self._switch_id)
-        srv = self.coordinator.local_server
-        if local and srv:
-            srv.set_power(local[0], local[1], False)
-        elif isinstance(pd, CyncLight):
-            await pd.turn_off()
-        else:
-            command_client = getattr(pd, "_command_client", None)
-            if command_client:
-                await command_client.set_power_state(pd, False)
-
-        self._state.power = False
+        await self.coordinator.async_send_command(self._switch_id, False)
         self.async_write_ha_state()
