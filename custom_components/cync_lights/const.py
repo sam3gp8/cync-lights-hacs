@@ -1,6 +1,8 @@
 """Constants for the Cync Lights integration."""
 from homeassistant.const import Platform
 
+from .pycync.devices.device_types import DEVICE_TYPES, DeviceType
+
 DOMAIN = "cync_lights"
 
 CONF_OTP = "otp"
@@ -62,8 +64,15 @@ COMMAND_MISMATCH_RETRY_DELAY = 0.25   # Pause before retrying after confirmed st
 # Refresh the access token when it's within this many seconds of expiring.
 TOKEN_REFRESH_MARGIN = 86400  # 24 hours
 
-# Device classification by Cync device_type_id range
-PLUG_TYPE_IDS = set(range(64, 78))     # 64-77
+# Device classification by Cync device_type_id
+# Derived from pycync's DEVICE_TYPES table ({64..69, 111, 172}) so light strips
+# and cafe string lights (71-76) remain on the light platform and newer plugs stay
+# in sync automatically.
+PLUG_TYPE_IDS = {
+    type_id
+    for type_id, device_type in DEVICE_TYPES.items()
+    if device_type is DeviceType.PLUG
+}
 FAN_TYPE_IDS = {113, 114, 115, 116}
 
 CYNC_CAPABILITY_DIMMING = "DIMMING"

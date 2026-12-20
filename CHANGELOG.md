@@ -2,6 +2,14 @@
 
 All notable changes to this integration are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning follows [Semantic Versioning](https://semver.org/) (MAJOR.MINOR.PATCH — patch for fixes, minor for new features, major for breaking changes).
 
+## [1.8.1] - 2026-12-19
+
+Fixes Issue [#10](https://github.com/sam3gp8/cync-lights-hacs/issues/10), reported and diagnosed by [@locolbd](https://github.com/locolbd).
+
+### Fixed
+- **Light strips and café string lights (device types 71–76) created as `switch` entities instead of `light` entities.** `const.py` hardcoded `PLUG_TYPE_IDS = set(range(64, 78))`, which swept indoor light strips (71–72), outdoor neon light strips (73–74), and café string lights (75–76) onto the `switch` platform (stripping brightness, color temperature, and RGB control) while missing `PlugOutdoorGen3` (111) and `SingleChipPlugTCOGen1` (172). `PLUG_TYPE_IDS` is now derived directly from `pycync/devices/device_types.py` (`{64, 65, 66, 67, 68, 69, 111, 172}`) so it stays in sync with the device table.
+- **Note for upgrading users:** After restarting Home Assistant, affected type 71–76 strips/café lights will appear as new `light.*` entities (and type 111/172 plugs as `switch.*` entities). The old entities from the previous platform may remain orphaned in Home Assistant's entity registry and can be deleted manually. *(The second issue noted on #10—plugs flipping back to `off` on state refreshes—was already resolved in `1.8.0` via `CyncPlug` state parsing and coordinator handling.)*
+
 ## [1.8.0] - 2026-12-19
 
 Fixes lights staying on after a turn-off command and physical wall-switch/plug flips going unregistered in Home Assistant, and adds active hardware state verification with automatic command retries.
