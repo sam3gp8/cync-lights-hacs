@@ -1068,6 +1068,81 @@ class TestCoordinatorVerificationRetriesAndFlips(unittest.IsolatedAsyncioTestCas
         self.assertIsNotNone(garage_rec["last_confirmed_s_ago"])
 
 
+class TestPlatformClassificationIssue10(unittest.IsolatedAsyncioTestCase):
+    async def test_light_strips_71_to_76_are_lights_and_plugs_64_to_69_111_172_are_switches(self):
+        from custom_components.cync_lights import light as light_platform
+        from custom_components.cync_lights import switch as switch_platform
+        from homeassistant.components.light import ColorMode
+
+        # Independent ground truth from Issue #10:
+        # 71-76 are indoor strips, outdoor neon strips, and cafe string lights.
+        # 64-69, 111, 172 are plugs.
+        strip_ids = [71, 72, 73, 74, 75, 76]
+        plug_ids = [64, 65, 66, 67, 68, 69, 111, 172]
+
+        devices = []
+        for idx, tid in enumerate(strip_ids + plug_ids, start=1):
+            devices.append(
+                _make_device(700000 + tid, idx, f"Device {tid}", tid, is_online=True)
+            )
+
+        entry = _FakeEntry()
+        hass = MagicMock()
+        coordinator = CyncCoordinator(hass, entry)
+        fake_cync = MagicMock()
+        fake_cync.get_devices.return_value = devices
+        coordinator._cync = fake_cync
+        coordinator._load_devices()
+        hass.data = {const.DOMAIN: {entry.entry_id: coordinator}}
+
+        added_lights: list[CyncLightEntity] = []
+        added_switches: list[CyncSwitchEntity] = []
+        await light_platform.async_setup_entry(hass, entry, added_lights.extend)
+        await switch_platform.async_setup_entry(hass, entry, added_switches.extend)
+
+        light_type_ids = {
+            coordinator.devices[e._switch_id].device_type for e in added_lights
+        }
+        switch_type_ids = {
+            coordinator.devices[e._switch_id].device_type for e in added_switches
+        }
+
+        self.assertEqual(light_type_ids, set(strip_ids))
+        self.assertEqual(switch_type_ids, set(plug_ids))
+
+        # Every strip/cafe light must expose RGB and COLOR_TEMP modes (not plain switch).
+        for entity in added_lights:
+            self.assertIn(ColorMode.RGB, entity._attr_supported_color_modes)
+            self.assertIn(ColorMode.COLOR_TEMP, entity._attr_supported_color_modes)
+
+    async def test_type_64_plug_stays_on_across_status_page_and_sync_refreshes(self):
+        user = User("tok", "ref", "auth", TEST_USER_ID, expires_at=time.time() + 3600)
+        cc = CommandClient(user)
+        cc._device_statuses_updated = True
+        plug64 = _make_device(640001, 10, "Gen1 Plug", 64, command_client=cc)
+        home = CyncHome("Home", TEST_HOME_ID, [CyncRoom("Room", 1, TEST_HOME_ID, [], [plug64])], [])
+        device_storage.set_user_homes(TEST_USER_ID, [home])
+
+        entry = _FakeEntry()
+        coordinator = CyncCoordinator(MagicMock(), entry)
+        fake_cync = MagicMock()
+        fake_cync.get_devices.return_value = [plug64]
+        coordinator._cync = fake_cync
+        coordinator._load_devices()
+        device_storage.set_user_device_callback(TEST_USER_ID, coordinator._handle_state_update)
+        switch_entity = CyncSwitchEntity(coordinator, plug64.device_id)
+
+        # Status page reports type-64 plug ON.
+        page_pkt = _build_status_page_packet(plug64.device_id, [(10, True, True, 0)])
+        await cc.on_message_received(packet_parser.parse_packet(page_pkt, TEST_USER_ID))
+        self.assertTrue(switch_entity.is_on)
+
+        # Subsequent SYNC refresh still reporting ON must NOT flip it back to OFF.
+        sync_pkt = _build_sync_packet(plug64.device_id, [(10, True, 0)])
+        await cc.on_message_received(packet_parser.parse_packet(sync_pkt, TEST_USER_ID))
+        self.assertTrue(switch_entity.is_on)
+
+
 class TestTcpManagerLifecycle(unittest.IsolatedAsyncioTestCase):
     async def test_shutdown_without_login_does_not_hang(self):
         from custom_components.cync_lights.pycync.tcp.tcp_manager import TcpManager
